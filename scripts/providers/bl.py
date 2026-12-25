@@ -161,6 +161,20 @@ def _wait_and_download(
     )
 
 
+_VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"}
+_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
+
+
+def _media_modality(ref: Path | str) -> str:
+    s = str(ref).split("?", 1)[0].split("#", 1)[0]
+    ext = Path(s).suffix.lower()
+    if ext in _VIDEO_EXTS:
+        return "video"
+    if ext in _AUDIO_EXTS:
+        return "audio"
+    return "image"
+
+
 def render(
     *,
     kind: Literal["t2v", "i2v", "r2v"],
@@ -189,26 +203,53 @@ def render(
     max_duration = 45 if (not explicit_model or str(explicit_model) == "happywan") else 15
     duration = max(2, min(max_duration, int(duration)))
 
+    images = [m for m in media if _media_modality(m) == "image"]
+    ref_videos = [m for m in media if _media_modality(m) == "video"]
+    ref_audios: list[Path | str] = []
+    seen_audio: set[str] = set()
+    for a in ([voice] if voice is not None else []) + [m for m in media if _media_modality(m) == "audio"]:
+        key = str(a)
+        if key not in seen_audio:
+            seen_audio.add(key)
+            ref_audios.append(a)
+
     cmd = _bl_cmd()
     if kind == "t2v":
         # bl video generate without --image
         cmd += ["video", "generate", "--prompt", prompt, "--duration", str(duration)]
     elif kind == "i2v":
         # bl video generate auto-switches to i2v when --image is supplied
-        if not media:
-            raise ValueError("i2v requires at least one media (first frame)")
+        if not images:
+            raise ValueError("i2v requires at least one image media (first frame)")
         cmd += [
             "video", "generate",
             "--prompt", prompt,
-            "--image", str(media[0]),
+            "--image", str(images[0]),
             "--duration", str(duration),
         ]
     elif kind == "r2v":
         cmd += ["video", "ref", "--prompt", prompt, "--duration", str(duration)]
-        for m in media:
+        for m in images:
             cmd += ["--image", str(m)]
-        if voice is not None:
-            cmd += ["--image-voice", str(voice)]
+        for v in ref_videos:
+            cmd += ["--ref-video", str(v)]
+        # bl video ref requires --image-voice count <= --image count and
+        # --video-voice count <= --ref-video count (both emit reference_audio on HappyWan).
+        img_voice_cap = len(images)
+        vid_voice_cap = len(ref_videos)
+        for a in ref_audios:
+            if img_voice_cap > 0:
+                cmd += ["--image-voice", str(a)]
+                img_voice_cap -= 1
+            elif vid_voice_cap > 0:
+                cmd += ["--video-voice", str(a)]
+                vid_voice_cap -= 1
+            else:
+                print(
+                    f"warn: skipping extra reference audio {a} (bl video ref requires "
+                    "matching --image or --ref-video count)",
+                    file=sys.stderr,
+                )
     else:
         raise ValueError(f"unknown kind: {kind}")
 
