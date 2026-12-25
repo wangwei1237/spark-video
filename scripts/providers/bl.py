@@ -225,7 +225,11 @@ def render(
         and str(explicit_model).startswith("happyhorse-1.0")
     )
     if extra.get("resolution") and not skip_t2v_resolution:
-        cmd += ["--resolution", str(extra["resolution"])]
+        res = str(extra["resolution"]).strip()
+        if len(res) >= 2 and res[-1] in ("p", "P") and res[:-1].isdigit():
+            res = res[:-1] + "P"
+        if res:
+            cmd += ["--resolution", res]
     if extra.get("ratio"):
         cmd += ["--ratio", str(extra["ratio"])]
     if extra.get("seed") is not None:
